@@ -1231,7 +1231,7 @@ function setCap(id,html){ var el=document.getElementById(id); if(!el) return;
   if(el.getAttribute('data-h')===html) return;
   el.setAttribute('data-h',html); el.innerHTML=html;
   if(window.MathJax&&window.MathJax.typesetPromise){ try{ window.MathJax.typesetPromise([el]).catch(function(){}); }catch(e){} } }
-function iiFix(h){ return h.replace(/\$[^$]*\$/g,function(m){ return m.replace(/([0-9\)π])i(?![a-zA-Z])/g,'$1\\\\mathrm{i}'); }); }
+function iiFix(h){ return h.replace(/\$[^$]*\$/g,function(m){ return m.replace(/([0-9\)π])i(?![a-zA-Z])/g,'$1\\mathrm{i}'); }); }
 function setRO(id,html){ var el=document.getElementById(id); if(el){ html=iiFix(dsFix(mjFixHL(html))); el.innerHTML=html;
   if(window.MathJax&&window.MathJax.typesetPromise){ try{ window.MathJax.typesetPromise([el]).catch(function(){}); }catch(e){} } } }
 function mjFixHL(html){ var re=/(<span class="(hl|hl2)">)([\s\S]*?)(<\/span>)/g,res="",last=0,m,d=0,b=0;
@@ -1680,5 +1680,244 @@ module('cvSummary',function(cv){
 })();
 
 </script>
+
+
+
+<!-- PPT-PRESENT-MODE-BEGIN -->
+<style id="pptModeStyle">
+/* ===== 演示模式：逐块显现 ===== */
+.ppt-bar{
+  position:fixed; right:22px; bottom:22px; z-index:99999;
+  font-family:'Segoe UI','Microsoft YaHei',Arial,sans-serif; font-size:14px;
+  background:linear-gradient(135deg,#1a365d,#2b4c8c); color:#fff;
+  border-radius:14px; box-shadow:0 8px 28px rgba(26,54,93,.35);
+  padding:12px 14px; display:flex; flex-direction:column; gap:10px; min-width:210px;
+}
+.ppt-bar .ppt-title{font-weight:700; letter-spacing:.5px; white-space:nowrap;}
+.ppt-bar .ppt-prog{font-size:12px; font-weight:600; background:rgba(255,255,255,.16); padding:4px 9px; border-radius:8px; line-height:1.45; word-break:break-all; white-space:pre-line;}
+.ppt-bar .ppt-btns{display:flex; flex-wrap:wrap; gap:6px;}
+.ppt-bar button{
+  flex:1 1 auto; min-width:60px; cursor:pointer; font-family:inherit; font-size:13px;
+  padding:7px 9px; border:none; border-radius:8px; background:#e3f2fd; color:#1565c0; font-weight:600;
+}
+.ppt-bar button:hover{background:#fff;}
+.ppt-bar button.ppt-primary{background:#ffb74d; color:#5d2e00;}
+.ppt-bar button.ppt-primary:hover{background:#ffcc80;}
+.ppt-bar button.ppt-kp{background:#c8e6c9; color:#1b5e20;}
+.ppt-bar button.ppt-kp:hover{background:#e8f5e9;}
+.ppt-bar{max-width:330px;}
+/* 演示模式：顶部页签栏横向滚动，知识点按钮驱动它移动 */
+body.ppt-mode .tab-buttons{flex-wrap:nowrap; overflow-x:auto; overflow-y:hidden; scroll-behavior:smooth; -webkit-overflow-scrolling:touch; scrollbar-width:thin; padding-bottom:6px;}
+body.ppt-mode .tab-buttons .tab-btn{flex:0 0 auto; white-space:nowrap;}
+.ppt-bar .ppt-tip{font-size:11px; opacity:.78; line-height:1.5;}
+body.ppt-mode .ppt-block{transition:opacity .32s ease, transform .32s ease; opacity:1; transform:none;}
+.ppt-hidden{display:none !important;}
+.ppt-in{animation:pptFade .4s ease both;}
+@keyframes pptFade{from{opacity:0; transform:translateY(14px);} to{opacity:1; transform:none;}}
+@media (max-width:640px){
+  .ppt-bar{right:10px; bottom:10px; min-width:0; width:calc(100% - 20px); max-width:340px; padding:10px;}
+  .ppt-bar button{min-width:52px; font-size:12px; padding:6px;}
+}
+/* 演示模式下不改动打印 */
+@media print{ .ppt-bar{display:none !important;} .ppt-hidden{display:block !important;} }
+</style>
+<script id="pptModeScript">
+(function(){
+  'use strict';
+  if (window.__pptModeInit) return;
+  window.__pptModeInit = true;
+  var STYLE_OFF = false;
+
+  function $(id){ return document.getElementById(id); }
+  function contents(){
+    return Array.prototype.slice.call(document.querySelectorAll('.tab-content'));
+  }
+  function currentContent(){
+    var list = contents();
+    for (var i=0;i<list.length;i++){
+      var el = list[i];
+      if (el.offsetParent !== null) return el;
+    }
+    return list[0] || null;
+  }
+  function blocksOf(content){
+    if (!content) return [];
+    return Array.prototype.slice.call(content.children).filter(function(el){
+      var t = el.tagName;
+      if (t === 'SCRIPT' || t === 'STYLE' || t === 'NOSCRIPT') return false;
+      return true;
+    });
+  }
+  function redraw(){ setTimeout(function(){ window.dispatchEvent(new Event('resize')); }, 40); }
+  // 知识点 = 顶部横向页签栏的页签（tab-radio + label.tab-btn）
+  function tabs(){
+    return Array.prototype.slice.call(document.querySelectorAll('.tab-radio'));
+  }
+  function currentTabIdx(){
+    var ts=tabs();
+    for (var i=0;i<ts.length;i++) if (ts[i].checked) return i;
+    return -1;
+  }
+  // 让当前高亮页签在横向页签栏中滚到可见（居中）
+  function scrollTabIntoView(){
+    var wrap = document.querySelector('.tab-buttons');
+    if (!wrap) return;
+    var idx = currentTabIdx(), ts = tabs();
+    if (idx < 0 || !ts[idx]) return;
+    var lab = wrap.querySelector('label[for="'+ts[idx].id+'"]');
+    if (!lab) return;
+    var lr = lab.getBoundingClientRect(), wr = wrap.getBoundingClientRect();
+    var left = wrap.scrollLeft + (lr.left - wr.left) - (wr.width - lr.width)/2;
+    try { wrap.scrollTo({left:Math.max(0,left), behavior:'smooth'}); }
+    catch(e){ wrap.scrollLeft = Math.max(0,left); }
+  }
+  function clearAll(){
+    var nodes = document.querySelectorAll('.ppt-hidden, .ppt-in, .ppt-block');
+    for (var i=0;i<nodes.length;i++) nodes[i].classList.remove('ppt-hidden','ppt-in','ppt-block');
+  }
+
+  var state = { on:false, content:null, blocks:[], idx:0 };
+
+  var bar = document.createElement('div');
+  bar.className = 'ppt-bar';
+  bar.innerHTML =
+    '<div class="ppt-title">演示模式</div>'+
+    '<div class="ppt-prog" id="pptProg">—</div>'+
+    '<div class="ppt-btns" id="pptBtns"></div>'+
+    '<div class="ppt-tip" id="pptTip">上/下知识点：横向切换页签　点空白 / →：下一块　←：上一块</div>';
+  document.body.appendChild(bar);
+  var prog = $('pptProg'), btns = $('pptBtns'), tip = $('pptTip');
+
+  function renderBar(){
+    if (!state.on){
+      prog.textContent = '未开启';
+      btns.innerHTML = '<button type="button" class="ppt-primary" id="pptEnter">进入演示</button>';
+      tip.textContent = '像 PPT 一样，点击逐块显现本页内容';
+      $('pptEnter').addEventListener('click', enter);
+      return;
+    }
+    var ts = tabs(), ti = currentTabIdx();
+    var lab = ti>=0 ? document.querySelector('.tab-buttons label[for="'+ts[ti].id+'"]') : null;
+    var kpName = lab ? (lab.textContent||'').trim() : '—';
+    if (kpName.length>14) kpName = kpName.slice(0,14)+'…';
+    prog.textContent = '知识点 '+(ti+1)+' / '+ts.length+' · '+kpName +
+      '\n本页第 '+Math.min(state.idx,state.blocks.length)+' / '+state.blocks.length+' 块';
+    btns.innerHTML =
+      '<button type="button" id="pptPrevKp" class="ppt-kp">上一个知识点</button>'+
+      '<button type="button" id="pptNextKp" class="ppt-kp">下一个知识点</button>'+
+      '<button type="button" id="pptPrev">上一块</button>'+
+      '<button type="button" id="pptNext" class="ppt-primary">下一块</button>'+
+      '<button type="button" id="pptAll">全部显示</button>'+
+      '<button type="button" id="pptExit">退出</button>';
+    $('pptPrevKp').addEventListener('click', function(e){ e.stopPropagation(); prevKp(); });
+    $('pptNextKp').addEventListener('click', function(e){ e.stopPropagation(); nextKp(); });
+    $('pptPrev').addEventListener('click', function(e){ e.stopPropagation(); prev(); });
+    $('pptNext').addEventListener('click', function(e){ e.stopPropagation(); next(); });
+    $('pptAll').addEventListener('click', function(e){ e.stopPropagation(); showAll(); });
+    $('pptExit').addEventListener('click', function(e){ e.stopPropagation(); exit(); });
+  }
+
+  function paintFrom(startIdx, animate){
+    var bs = state.blocks;
+    for (var i=0;i<bs.length;i++){
+      var el = bs[i];
+      el.classList.remove('ppt-in');
+      if (i < startIdx) el.classList.remove('ppt-hidden');
+      else el.classList.add('ppt-hidden');
+    }
+    if (animate && startIdx>0 && startIdx<=bs.length){
+      var cur = bs[startIdx-1];
+      if (cur){
+        cur.classList.add('ppt-in');
+        (function(node){ setTimeout(function(){ node.classList.remove('ppt-in'); }, 430); })(cur);
+        try { cur.scrollIntoView({behavior:'smooth', block:'nearest'}); } catch(e){}
+      }
+    }
+    state.idx = Math.min(startIdx, bs.length);
+    redraw();
+    renderBar();
+  }
+
+  function setupContent(animate){
+    state.content = currentContent();
+    state.blocks = blocksOf(state.content);
+    state.blocks.forEach(function(el){ el.classList.add('ppt-block'); });
+    paintFrom(0, false);
+    if (state.blocks.length) paintFrom(1, !!animate);
+  }
+
+  function enter(){
+    if (state.on) return;
+    clearAll();
+    state.on = true;
+    document.body.classList.add('ppt-mode');
+    setupContent(false);
+    window.scrollTo({top:0, behavior:'auto'});
+  }
+  function exit(){
+    state.on = false;
+    document.body.classList.remove('ppt-mode');
+    clearAll();
+    state.blocks = [];
+    redraw();
+    renderBar();
+  }
+  function next(){
+    if (!state.on) return;
+    if (state.idx < state.blocks.length) paintFrom(state.idx+1, true);
+  }
+  function prev(){
+    if (!state.on) return;
+    if (state.idx > 1) paintFrom(state.idx-1, true);
+  }
+  // 横向切换知识点页签：改变 tab-radio 选中态，触发原有切页逻辑
+  function switchTab(delta){
+    var ts=tabs(), i=currentTabIdx(), j=i+delta;
+    if (j<0 || j>=ts.length) return;
+    ts[j].checked = true;
+    try { ts[j].dispatchEvent(new Event('change',{bubbles:true})); }
+    catch(e){ ts[j].onchange && ts[j].onchange(); }
+    setTimeout(scrollTabIntoView, 90);
+  }
+  function nextKp(){ if (state.on) switchTab(1); }
+  function prevKp(){ if (state.on) switchTab(-1); }
+  function showAll(){
+    if (!state.on) return;
+    paintFrom(state.blocks.length, false);
+  }
+
+  // 切换标签页：若演示已开启，对新页重新从第一块开始
+  Array.prototype.forEach.call(document.querySelectorAll('.tab-radio'), function(r){
+    r.addEventListener('change', function(){
+      if (!state.on) return;
+      setTimeout(function(){ setupContent(false); scrollTabIntoView(); }, 60);
+    });
+  });
+
+  // 点击页面空白处推进（排除交互控件，避免误触拖点/按钮/答案展开）
+  document.addEventListener('click', function(e){
+    if (!state.on) return;
+    if (e.target.closest && e.target.closest('.ppt-bar,input,button,label,select,textarea,a,canvas,.control-panel,.readout,.chart-container,.kg-wrap,.quiz-opt,.philo-card,.answer-body,table')) return;
+    var c = state.content;
+    if (!c || !c.contains(e.target)) return;
+    next();
+  }, false);
+
+  // 键盘推进
+  document.addEventListener('keydown', function(e){
+    if (!state.on) return;
+    var t = document.activeElement && document.activeElement.tagName;
+    if (t === 'INPUT' || t === 'TEXTAREA' || t === 'SELECT') return;
+    if (e.key === 'ArrowRight' || e.key === ' '){ e.preventDefault(); next(); }
+    else if (e.key === 'ArrowLeft'){ e.preventDefault(); prev(); }
+    else if (e.key === 'PageDown'){ e.preventDefault(); nextKp(); }
+    else if (e.key === 'PageUp'){ e.preventDefault(); prevKp(); }
+    else if (e.key === 'Escape'){ exit(); }
+  }, false);
+
+  renderBar();
+})();
+</script>
+<!-- PPT-PRESENT-MODE-END -->
 </body>
 </html>

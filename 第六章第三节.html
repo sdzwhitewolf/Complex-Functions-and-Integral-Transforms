@@ -1693,6 +1693,8 @@ module('cvSummary',function(cv){
 
 
 
+
+
 <!-- PPT-PRESENT-MODE-BEGIN -->
 <style id="pptModeStyle">
 /* ===== 演示模式：逐块显现 ===== */
@@ -1701,9 +1703,31 @@ module('cvSummary',function(cv){
   font-family:'Segoe UI','Microsoft YaHei',Arial,sans-serif; font-size:14px;
   background:linear-gradient(135deg,#1a365d,#2b4c8c); color:#fff;
   border-radius:14px; box-shadow:0 8px 28px rgba(26,54,93,.35);
-  padding:12px 14px; display:flex; flex-direction:column; gap:10px; min-width:210px;
+  padding:10px 14px 12px; display:flex; flex-direction:column; gap:10px; min-width:210px;
+  touch-action:auto;
 }
-.ppt-bar .ppt-title{font-weight:700; letter-spacing:.5px; white-space:nowrap;}
+/* 拖拽手柄 */
+.ppt-bar .ppt-head{display:flex; align-items:center; gap:8px; cursor:move; touch-action:none; user-select:none; -webkit-user-select:none;}
+.ppt-bar .ppt-head:active{cursor:grabbing;}
+.ppt-bar .ppt-grip{font-size:16px; line-height:1; opacity:.7; letter-spacing:1px;}
+.ppt-bar .ppt-title{font-weight:700; letter-spacing:.5px; white-space:nowrap; flex:1 1 auto;}
+.ppt-bar .ppt-collapse{
+  flex:0 0 auto; min-width:24px; width:24px; height:24px; padding:0; line-height:22px;
+  border:none; border-radius:6px; background:rgba(255,255,255,.18); color:#fff; font-size:16px; font-weight:700;
+}
+.ppt-bar .ppt-collapse:hover{background:rgba(255,255,255,.32);}
+/* 收起后的悬浮图标 */
+.ppt-bar .ppt-fab{
+  display:none; width:52px; height:52px; min-width:0; padding:0; border:none; border-radius:50%;
+  background:linear-gradient(135deg,#1a365d,#2b4c8c); color:#fff; font-size:20px; cursor:pointer;
+  box-shadow:0 6px 20px rgba(26,54,93,.4);
+}
+.ppt-bar .ppt-fab:hover{filter:brightness(1.12);}
+.ppt-bar.ppt-collapsed{padding:0; min-width:0; width:52px; height:52px; border-radius:50%; box-shadow:none; background:transparent;}
+.ppt-bar.ppt-collapsed .ppt-head,.ppt-bar.ppt-collapsed .ppt-body{display:none;}
+.ppt-bar.ppt-collapsed .ppt-fab{display:block;}
+/* 拖拽中禁止选中文本 */
+.ppt-bar.ppt-dragging *{user-select:none !important; -webkit-user-select:none !important;}
 .ppt-bar .ppt-prog{font-size:12px; font-weight:600; background:rgba(255,255,255,.16); padding:4px 9px; border-radius:8px; line-height:1.45; word-break:break-all; white-space:pre-line;}
 .ppt-bar .ppt-btns{display:flex; flex-wrap:wrap; gap:6px;}
 .ppt-bar button{
@@ -1725,8 +1749,9 @@ body.ppt-mode .ppt-block{transition:opacity .32s ease, transform .32s ease; opac
 .ppt-in{animation:pptFade .4s ease both;}
 @keyframes pptFade{from{opacity:0; transform:translateY(14px);} to{opacity:1; transform:none;}}
 @media (max-width:640px){
-  .ppt-bar{right:10px; bottom:10px; min-width:0; width:calc(100% - 20px); max-width:340px; padding:10px;}
+  .ppt-bar{right:10px; bottom:10px; min-width:0; width:min(330px, calc(100vw - 20px)); max-width:calc(100vw - 20px); padding:8px 10px 10px;}
   .ppt-bar button{min-width:52px; font-size:12px; padding:6px;}
+  .ppt-bar.ppt-collapsed{width:52px; height:52px;}
 }
 /* 演示模式下不改动打印 */
 @media print{ .ppt-bar{display:none !important;} .ppt-hidden{display:block !important;} }
@@ -1791,12 +1816,86 @@ body.ppt-mode .ppt-block{transition:opacity .32s ease, transform .32s ease; opac
   var bar = document.createElement('div');
   bar.className = 'ppt-bar';
   bar.innerHTML =
-    '<div class="ppt-title">演示模式</div>'+
-    '<div class="ppt-prog" id="pptProg">—</div>'+
-    '<div class="ppt-btns" id="pptBtns"></div>'+
-    '<div class="ppt-tip" id="pptTip">上/下知识点：横向切换页签　点空白 / →：下一块　←：上一块</div>';
+    '<div class="ppt-head" id="pptHead">'+
+      '<span class="ppt-grip" aria-hidden="true">⠿</span>'+
+      '<span class="ppt-title">演示模式</span>'+
+      '<button type="button" class="ppt-collapse" id="pptCollapse" title="收起为图标">−</button>'+
+    '</div>'+
+    '<div class="ppt-body" id="pptBody">'+
+      '<div class="ppt-prog" id="pptProg">—</div>'+
+      '<div class="ppt-btns" id="pptBtns"></div>'+
+      '<div class="ppt-tip" id="pptTip">上/下知识点：横向切换页签　点空白 / →：下一块　←：上一块</div>'+
+    '</div>'+
+    '<button type="button" class="ppt-fab" id="pptFab" title="展开演示面板">▶</button>';
   document.body.appendChild(bar);
   var prog = $('pptProg'), btns = $('pptBtns'), tip = $('pptTip');
+
+  /* ===== 悬浮块：拖拽移动 + 收起/展开（只动 DOM 位置与 class，不碰 state） ===== */
+  var pos = null, collapsed = false;
+  function clampPos(left, top){
+    var w = bar.offsetWidth, h = bar.offsetHeight;
+    var maxL = Math.max(4, window.innerWidth  - w - 4);
+    var maxT = Math.max(4, window.innerHeight - h - 4);
+    return { left: Math.max(4, Math.min(left, maxL)), top: Math.max(4, Math.min(top, maxT)) };
+  }
+  function applyPos(){
+    if (!pos) return;
+    bar.style.left = pos.left + 'px';
+    bar.style.top  = pos.top  + 'px';
+    bar.style.right = 'auto';
+    bar.style.bottom = 'auto';
+  }
+  function initPos(){
+    var r = bar.getBoundingClientRect();
+    pos = clampPos(r.left, r.top);
+    applyPos();
+  }
+  function setCollapsed(v){
+    collapsed = !!v;
+    bar.classList.toggle('ppt-collapsed', collapsed);
+    // 尺寸变化后重新夹回视口，避免展开时超出屏幕
+    var r = bar.getBoundingClientRect();
+    pos = clampPos(pos.left, pos.top);
+    applyPos();
+    $('pptFab').title = collapsed ? '展开演示面板' : '收起为图标';
+  }
+  initPos();
+  $('pptCollapse').addEventListener('click', function(e){ e.stopPropagation(); setCollapsed(true); });
+  $('pptFab').addEventListener('click', function(e){ e.stopPropagation(); setCollapsed(false); });
+
+  (function(){
+    var head = $('pptHead'), dragging = false, sx=0, sy=0, ox=0, oy=0, pid=null;
+    head.addEventListener('pointerdown', function(e){
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      if (e.target.closest && e.target.closest('button')) return; // 收起按钮不触发拖拽
+      dragging = true;
+      sx = e.clientX; sy = e.clientY; ox = pos.left; oy = pos.top; pid = e.pointerId;
+      bar.classList.add('ppt-dragging');
+      try { head.setPointerCapture(pid); } catch(err){}
+      e.preventDefault();
+    });
+    head.addEventListener('pointermove', function(e){
+      if (!dragging) return;
+      pos = clampPos(ox + (e.clientX - sx), oy + (e.clientY - sy));
+      applyPos();
+    });
+    function endDrag(e){
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove('ppt-dragging');
+      try { head.releasePointerCapture(pid); } catch(err){}
+      pid = null;
+    }
+    head.addEventListener('pointerup', endDrag);
+    head.addEventListener('pointercancel', endDrag);
+  })();
+
+  // 视口变化后把面板夹回可见区
+  window.addEventListener('resize', function(){
+    if (!pos) return;
+    pos = clampPos(pos.left, pos.top);
+    applyPos();
+  });
 
   function renderBar(){
     if (!state.on){
